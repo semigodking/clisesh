@@ -28,6 +28,7 @@ const (
 	Warning
 	Title
 	Key
+	Hover
 )
 
 // roleNames maps a Role to its string key (used for overrides like
@@ -44,6 +45,7 @@ var roleNames = map[Role]string{
 	Warning: "warning",
 	Title:   "title",
 	Key:     "key",
+	Hover:   "hover",
 }
 
 // AllRoles returns every role in a stable order.
@@ -90,6 +92,7 @@ var builtins = map[string]map[Role]colorPair{
 		Warning: {fg: "red", bold: true},
 		Title:   {fg: "white", bold: true},
 		Key:     {fg: "black", bg: "white", bold: true},
+		Hover:   {bg: "yellow"},
 	},
 	"gray": {
 		Cursor:  {fg: "black", bg: "yellow", bold: true},
@@ -103,6 +106,7 @@ var builtins = map[string]map[Role]colorPair{
 		Warning: {fg: "red", bold: true},
 		Title:   {fg: "252", bold: true},
 		Key:     {fg: "white", bg: "238", bold: true},
+		Hover:   {bg: "61"},
 	},
 	"high-contrast": {
 		Cursor:  {fg: "black", bg: "white", bold: true},
@@ -116,6 +120,7 @@ var builtins = map[string]map[Role]colorPair{
 		Warning: {fg: "white", bg: "red", bold: true},
 		Title:   {fg: "white", bold: true},
 		Key:     {fg: "black", bg: "white", bold: true},
+		Hover:   {bg: "red"},
 	},
 	"256": {
 		Cursor:  {fg: "16", bg: "220", bold: true},
@@ -129,6 +134,7 @@ var builtins = map[string]map[Role]colorPair{
 		Warning: {fg: "231", bg: "160", bold: true},
 		Title:   {fg: "231", bold: true},
 		Key:     {fg: "220", bg: "236", bold: true},
+		Hover:   {bg: "25"},
 	},
 }
 
@@ -285,6 +291,38 @@ func (t Theme) KeyStyleWithBg(fallbackBg string) lipgloss.Style {
 		s = s.Bold(true)
 	}
 	return s
+}
+
+// HoverBackground returns a background color distinct from currentBg for
+// button hover highlighting. It only affects the background, never text
+// attributes or layout.
+func (t Theme) HoverBackground(currentBg string) string {
+	bg := t.roles[Hover].bg
+	if bg != "" && bg != currentBg {
+		return bg
+	}
+	if currentBg != "blue" {
+		return "blue"
+	}
+	return "yellow"
+}
+
+// WithBackground returns style with its background replaced by bg.
+func (t Theme) WithBackground(style lipgloss.Style, bg string) lipgloss.Style {
+	// Lipgloss v0.10 style setters share their internal rules map with copies,
+	// so always deep-copy before changing a background to avoid mutating the
+	// caller's base style (which previously leaked hover across the whole row).
+	out := style.Copy()
+	if c := parseColor(bg); c != nil {
+		return out.Background(c)
+	}
+	return out
+}
+
+// KeyStyleWithHoverBg returns the hotkey badge style with the hover background.
+func (t Theme) KeyStyleWithHoverBg(fallbackBg string) lipgloss.Style {
+	s := t.KeyStyleWithBg(fallbackBg)
+	return t.WithBackground(s, t.HoverBackground(fallbackBg))
 }
 
 // ProviderColor returns the Lipgloss style for a provider's badge.

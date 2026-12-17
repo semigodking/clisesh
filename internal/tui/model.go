@@ -5,14 +5,15 @@ package tui
 
 import (
 	"context"
-	"fmt"
 	"strings"
+	"time"
 
 	"github.com/charmbracelet/bubbles/textinput"
 	tea "github.com/charmbracelet/bubbletea"
 
 	"github.com/semigodking/clisesh/internal/cache"
 	"github.com/semigodking/clisesh/internal/domain"
+	"github.com/semigodking/clisesh/internal/i18n"
 	"github.com/semigodking/clisesh/internal/summarize"
 	"github.com/semigodking/clisesh/internal/textutil"
 	"github.com/semigodking/clisesh/internal/theme"
@@ -74,8 +75,16 @@ type Model struct {
 	status        string
 
 	lastErr    string // full multiline error text from last operation failure
+	errKind    string // "resume" | "summarize" | "" (for localized error titles)
 	errOffset  int    // scroll offset in error dialog
 	infoOffset int    // scroll offset in session info dialog
+
+	// Mouse selection and drag state.
+	selectionAnchor string
+	drag            *scrollDrag
+	lastClick       clickRecord
+	hover           hoverTarget
+	now             func() time.Time
 
 	// Description editing state
 	editInput     textinput.Model
@@ -111,7 +120,7 @@ func New(p domain.SessionProvider, s summarize.Summarizer, c *cache.Cache, th th
 		ctx = context.Background()
 	}
 	ti := textinput.New()
-	ti.Prompt = "Description: "
+	ti.Prompt = i18n.T("dialog.edit.prompt")
 	ti.CharLimit = 256
 	return Model{
 		provider:         p,
@@ -127,6 +136,7 @@ func New(p domain.SessionProvider, s summarize.Summarizer, c *cache.Cache, th th
 		pendingSummaries: pendingSummaries,
 		promptsCache:     promptsCache,
 		editInput:        ti,
+		now:              time.Now,
 		summState: &summarizeQueueState{
 			inFlight:   map[string]bool{},
 			origDescs:  map[string]string{},
@@ -176,7 +186,7 @@ func (m *Model) saveEditedDesc() {
 	m.mode = modeNormal
 	m.editSessionID = ""
 	m.editInput.Blur()
-	m.status = "description updated"
+	m.status = i18n.T("status.description_updated")
 }
 
 // cancelEditDesc discards editing and returns to normal mode.
@@ -203,7 +213,7 @@ func (m *Model) SetMaxPrompts(n int) {
 // Init implements tea.Model. It launches background auto-summarization on startup if there are pending sessions.
 func (m Model) Init() tea.Cmd {
 	if len(m.pendingSummaries) > 0 {
-		return m.startSummarize(m.pendingSummaries, "summarizing")
+		return m.startSummarize(m.pendingSummaries, i18n.T("status.summarizing_verb"))
 	}
 	return nil
 }
@@ -289,7 +299,7 @@ func (m *Model) startSummarize(ids []string, actionVerb string) tea.Cmd {
 		}
 	}
 	if len(freshIDs) == 0 {
-		m.status = "already summarizing selected session(s)"
+		m.status = i18n.T("status.already_summarizing")
 		return nil
 	}
 
@@ -297,7 +307,7 @@ func (m *Model) startSummarize(ids []string, actionVerb string) tea.Cmd {
 	m.errOffset = 0
 
 	if actionVerb == "" {
-		actionVerb = "summarizing"
+		actionVerb = i18n.T("status.summarizing_verb")
 	}
 
 	if m.summState.origDescs == nil {
@@ -394,7 +404,7 @@ func (m *Model) refillWorkers(actionVerb string) tea.Cmd {
 	}
 
 	if actionVerb == "" {
-		actionVerb = "summarizing"
+		actionVerb = i18n.T("status.summarizing_verb")
 	}
 	m.updateSummarizeStatus(actionVerb)
 
@@ -418,7 +428,7 @@ func (m *Model) updateSummarizeStatus(actionVerb string) {
 		currentNum = m.summState.total
 	}
 	activeCount := len(m.summState.inFlight)
-	m.summState.status = fmt.Sprintf("%s (%d/%d): %d session(s)…", actionVerb, currentNum, m.summState.total, activeCount)
+	m.summState.status = i18n.T("status.summarizing", actionVerb, currentNum, m.summState.total, activeCount)
 	m.status = m.summState.status
 }
 
@@ -468,7 +478,7 @@ func (m *Model) dispatchSingle(id string, actionVerb string) tea.Cmd {
 
 // startResummarize is a wrapper around startSummarize for user-triggered re-summarize.
 func (m *Model) startResummarize(ids []string) tea.Cmd {
-	return m.startSummarize(ids, "re-summarizing")
+	return m.startSummarize(ids, i18n.T("status.resummarizing_verb"))
 }
 
 // applyResummarize handles completed chunk results and kicks off the next chunk if any.
@@ -499,9 +509,10 @@ func (m *Model) applyResummarize(msg summarizeChunkDoneMsg) tea.Cmd {
 	if msg.err != nil {
 		if msg.err != context.Canceled && aliveCount > 0 {
 			m.lastErr = msg.err.Error()
+			m.errKind = "summarize"
 			m.errOffset = 0
 			cleanErr := textutil.SingleLine(msg.err.Error())
-			m.status = "summarize failed: " + cleanErr
+			m.status = i18n.T("status.summarize_failed", cleanErr)
 			m.summState.status = "" // clear in-progress status on error
 		}
 		// Restore descriptions for failed chunk so they don't stay stuck on placeholder.
@@ -591,7 +602,7 @@ func (m *Model) applyResummarize(msg summarizeChunkDoneMsg) tea.Cmd {
 		m.summState.success = 0
 		m.summState.origDescs = map[string]string{}
 		if m.lastErr == "" && (finalSuccess > 0 || aliveCount > 0) {
-			m.status = fmt.Sprintf("summarized %d session(s)", finalSuccess)
+			m.status = i18n.T("status.summarized", finalSuccess)
 		}
 		return nextCmd
 	}
@@ -665,7 +676,7 @@ func (m *Model) doDelete(ids []string) {
 	}
 	deleted, err := m.provider.Delete(context.Background(), ids)
 	if err != nil {
-		m.status = "delete failed: " + err.Error()
+		m.status = i18n.T("status.delete_failed", err.Error())
 		return
 	}
 	gone := map[string]bool{}
@@ -696,6 +707,7 @@ func (m *Model) doDelete(ids []string) {
 	}
 	m.sessions = kept
 	m.marked = map[string]bool{}
+	m.selectionAnchor = ""
 	if m.cache != nil {
 		_ = m.cache.Save()
 	}
@@ -705,7 +717,8 @@ func (m *Model) doDelete(ids []string) {
 	if m.cursor < 0 {
 		m.cursor = 0
 	}
-	m.status = "deleted " + itoa(len(deleted)) + " session(s)"
+	m.ensureCursorVisible()
+	m.status = i18n.T("status.deleted", len(deleted))
 }
 
 func itoa(n int) string {

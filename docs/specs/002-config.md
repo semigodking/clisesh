@@ -84,6 +84,7 @@ format      = "openai"
 - `CLISESH_TITLE_LEN`
 - `CLISESH_CACHE_DIR`
 - `CLISESH_CONFIG`
+- `CLISESH_LANG` (UI language override: `en`, `zh`; otherwise locale variables)
 - `CLISESH_SUMMARIZER_BACKEND`
 - `CLISESH_SUMMARIZER_MODEL`
 - `CLISESH_SUMMARIZER_BATCH_SIZE`

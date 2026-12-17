@@ -63,6 +63,38 @@ func TestInvalidOverrideFallsBack(t *testing.T) {
 	}
 }
 
+func TestWithBackgroundDoesNotMutateBaseStyle(t *testing.T) {
+	th, err := Load("default", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	base := th.Style(Footer)
+	before := base.Render("x")
+	_ = th.WithBackground(base, "yellow")
+	after := base.Render("x")
+	if before != after {
+		t.Fatalf("WithBackground mutated base style: before=%q after=%q", before, after)
+	}
+	if th.HoverBackground(th.BgColor(Footer)) == th.BgColor(Footer) {
+		t.Fatal("hover background must differ from the button background")
+	}
+}
+
+func TestHoverBackgroundFallsBackWhenOverriddenToCurrentBg(t *testing.T) {
+	base, err := Load("default", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bg := base.BgColor(Footer)
+	th, err := Load("default", map[string]string{"hover_bg": bg})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := th.HoverBackground(bg); got == bg {
+		t.Fatalf("hover background %q must differ from button background %q", got, bg)
+	}
+}
+
 func TestUnknownOverrideKeyIgnored(t *testing.T) {
 	// Should not panic or error; key simply ignored.
 	if _, err := Load("default", map[string]string{"bogus_key": "1", "nope": "x"}); err != nil {

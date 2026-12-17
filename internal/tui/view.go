@@ -7,6 +7,7 @@ import (
 	"github.com/charmbracelet/lipgloss"
 
 	"github.com/semigodking/clisesh/internal/domain"
+	"github.com/semigodking/clisesh/internal/i18n"
 	"github.com/semigodking/clisesh/internal/textutil"
 	"github.com/semigodking/clisesh/internal/theme"
 )
@@ -18,13 +19,13 @@ func (m Model) View() string {
 	}
 	base := m.viewFrame()
 	if m.mode == modeInfo {
-		return m.overlayInfo(base)
+		return compositeModal(base, m.infoModal())
 	}
 	if m.mode == modeError {
-		return m.overlayError(base)
+		return compositeModal(base, m.errorModal())
 	}
 	if m.mode == modeEditDesc {
-		return m.overlayEditDesc(base)
+		return compositeModal(base, m.editModal())
 	}
 	return base
 }
@@ -46,7 +47,7 @@ func (m Model) viewFrame() string {
 }
 
 func (m Model) viewHeader(w int) string {
-	title := fmt.Sprintf(" clisesh — %s ", m.provider.ID())
+	title := i18n.T("app.title", m.provider.ID())
 	line := center(title, w)
 	return m.theme.Style(theme.Header).Render(textutil.PadToWidth(line, w))
 }
@@ -87,7 +88,7 @@ func (m Model) viewRow(s domain.Session, isCursor bool, w int) string {
 	if descWidth < 0 {
 		descWidth = 0
 	}
-	desc := textutil.Truncate(s.Description, descWidth)
+	desc := textutil.Truncate(m.displayDescription(s.Description), descWidth)
 	line := textutil.PadToWidth(prefix+desc, w)
 
 	switch {
@@ -198,7 +199,7 @@ func (m Model) viewStatus(w int) string {
 	}
 	rightText := fmt.Sprintf(" %d/%d ", pos, total)
 
-	isError := m.mode != modeFilter && m.lastErr != "" && (strings.HasPrefix(m.status, "summarize failed:") || strings.HasPrefix(m.status, "resume failed:"))
+	isError := m.mode != modeFilter && m.lastErr != "" && (m.errKind == "summarize" || m.errKind == "resume")
 
 	statusBg := m.theme.BgColor(theme.Status)
 	statusStyle := m.theme.Style(theme.Status)
@@ -223,7 +224,7 @@ func (m Model) viewStatus(w int) string {
 	st := m.statusText()
 	switch {
 	case m.mode == modeFilter:
-		filterPrompt := " Filter: "
+		filterPrompt := i18n.T("status.filter")
 		cursorGlyph := "▌"
 		maxFilterLen := w - rightW - textutil.DisplayWidth(filterPrompt) - textutil.DisplayWidth(cursorGlyph)
 		dispFilter := m.filter
@@ -238,15 +239,15 @@ func (m Model) viewStatus(w int) string {
 		if isError {
 			hintKey := m.formatKeyBadge("E", statusBg)
 			hintKeyW := lipgloss.Width(hintKey)
-			hintStaticW := textutil.DisplayWidth(" [: view error]")
-			hintTotalW := hintKeyW + hintStaticW
+			hintSuffix := ": " + i18n.T("status.show_error") + "]"
+			hintTotalW := hintKeyW + textutil.DisplayWidth(hintSuffix)
 
 			maxStatusLen := w - rightW - hintTotalW - 1
 			if maxStatusLen < 10 {
 				maxStatusLen = 10
 			}
 			truncated := textutil.Truncate(cleanStatus, maxStatusLen)
-			renderedLeft = statusStyle.Render(" "+truncated+" [") + hintKey + statusStyle.Render(": view error]")
+			renderedLeft = statusStyle.Render(" "+truncated+" [") + hintKey + statusStyle.Render(hintSuffix)
 		} else {
 			maxStatusLen := w - rightW - 1
 			if maxStatusLen < 10 {
@@ -255,7 +256,7 @@ func (m Model) viewStatus(w int) string {
 			renderedLeft = statusStyle.Render(" " + textutil.Truncate(cleanStatus, maxStatusLen))
 		}
 	case len(m.marked) > 0:
-		renderedLeft = statusStyle.Render(fmt.Sprintf(" %d marked", len(m.marked)))
+		renderedLeft = statusStyle.Render(i18n.T("status.marked", len(m.marked)))
 	default:
 		if s, ok := m.current(); ok {
 			badge := ProviderBadge(s.ProviderID)
@@ -266,7 +267,7 @@ func (m Model) viewStatus(w int) string {
 			plain := fmt.Sprintf(" [%s] %s  %s", badge, s.ID, s.CWD)
 			renderedLeft = statusStyle.Render(textutil.Truncate(plain, maxStatusLen))
 		} else {
-			renderedLeft = statusStyle.Render(fmt.Sprintf(" %d session(s)", total))
+			renderedLeft = statusStyle.Render(i18n.T("status.sessions", total))
 		}
 	}
 
@@ -287,401 +288,81 @@ func (m Model) formatKeyBadge(key string, parentBg string) string {
 	return m.theme.KeyStyleWithBg(parentBg).Render(key)
 }
 
-func (m Model) formatKeyHint(key, label string, parentBg string, parentStyle lipgloss.Style) string {
-	return m.formatKeyBadge(key, parentBg) + parentStyle.Render(": "+label)
+func (m Model) viewFooter(w int) string {
+	line, _ := m.footerLayout(w)
+	return line
 }
 
-func (m Model) viewFooter(w int) string {
+// footerLayout renders footer buttons and computes their screen hit regions.
+// Rendering and mouse handling share this single layout pass.
+func (m Model) footerLayout(w int) (string, []buttonHit) {
 	footerStyle := m.theme.Style(theme.Footer)
 	footerBg := m.theme.BgColor(theme.Footer)
+	var line string
+	var spans []buttonSpan
+	xOffset := 0
 
 	if m.mode == modeConfirmDelete {
 		warnStyle := m.theme.Style(theme.Warning)
 		warnBg := m.theme.BgColor(theme.Warning)
 		n := len(m.deleteTargets())
-		targetStr := fmt.Sprintf(" Delete %d session(s) ", n)
+		key := "action.delete_prompt"
 		if m.hasActiveTarget() {
-			targetStr = fmt.Sprintf(" Delete %d session(s) (active skipped)? ", n)
-		} else {
-			targetStr = fmt.Sprintf(" Delete %d session(s)? ", n)
+			key = "action.delete_prompt_active"
 		}
-		part1 := warnStyle.Render(targetStr)
-		part2 := m.formatKeyBadge("Y", warnBg)
-		part3 := warnStyle.Render(" to confirm, any other key to cancel ")
-		rendered := part1 + part2 + part3
-		currentWidth := lipgloss.Width(rendered)
-		if currentWidth < w {
-			rendered += warnStyle.Render(strings.Repeat(" ", w-currentWidth))
-		}
-		return rendered
-	}
-
-	if m.mode == modeFilter {
-		part1 := footerStyle.Render(" ")
-		part2 := m.formatKeyBadge("ESC", footerBg)
-		part3 := footerStyle.Render(": clear  ")
-		part4 := m.formatKeyBadge("Enter", footerBg)
-		part5 := footerStyle.Render(": apply  ")
-		part6 := m.formatKeyBadge("↑/↓", footerBg)
-		part7 := footerStyle.Render(": nav  ")
-		part8 := m.formatKeyBadge("Tab", footerBg)
-		part9 := footerStyle.Render(": info  (type to filter) ")
-		rendered := part1 + part2 + part3 + part4 + part5 + part6 + part7 + part8 + part9
-		currentWidth := lipgloss.Width(rendered)
-		if currentWidth < w {
-			rendered += footerStyle.Render(strings.Repeat(" ", w-currentWidth))
-		}
-		return rendered
-	}
-
-	if m.mode == modeEditDesc {
-		part1 := footerStyle.Render(" ")
-		part2 := m.formatKeyBadge("Enter", footerBg)
-		part3 := footerStyle.Render(": save   ")
-		part4 := m.formatKeyBadge("ESC", footerBg)
-		part5 := footerStyle.Render(": cancel ")
-		rendered := part1 + part2 + part3 + part4 + part5
-		currentWidth := lipgloss.Width(rendered)
-		if currentWidth < w {
-			rendered += footerStyle.Render(strings.Repeat(" ", w-currentWidth))
-		}
-		return rendered
-	}
-
-	type keyItem struct {
-		key, label string
-	}
-	var items []keyItem
-	if m.caps.CanResume {
-		items = append(items, keyItem{"Enter", "resume"})
-	}
-	items = append(items,
-		keyItem{"Space", "mark"},
-		keyItem{"/", "filter"},
-		keyItem{"I", "info"},
-		keyItem{"M", "edit"},
-	)
-	if m.caps.ProvidesPrompts {
-		items = append(items, keyItem{"R", "re-summarize"})
-	}
-	if m.caps.CanDelete {
-		items = append(items, keyItem{"D", "delete"})
-	}
-	items = append(items, keyItem{"Q", "quit"})
-
-	var formattedItems []string
-	for _, it := range items {
-		formattedItems = append(formattedItems, m.formatKeyHint(it.key, it.label, footerBg, footerStyle))
-	}
-	hint := footerStyle.Render(" ") + strings.Join(formattedItems, footerStyle.Render("  ")) + footerStyle.Render(" ")
-	currentWidth := lipgloss.Width(hint)
-	if currentWidth < w {
-		hint += footerStyle.Render(strings.Repeat(" ", w-currentWidth))
-	}
-	return hint
-}
-
-// infoBox renders the info popup as a bordered dialog box (no full-screen
-// clear); overlayInfo composites it over the list. Mirrors the Python layout.
-func (m Model) infoBox() string {
-	w := m.width
-	if w <= 0 {
-		w = 80
-	}
-	s, ok := m.current()
-	if !ok {
-		return ""
-	}
-
-	// Dialog box is centered and sized relative to the screen.
-	boxWidth := w - 8
-	if boxWidth > 76 {
-		boxWidth = 76
-	}
-	if boxWidth < 20 {
-		boxWidth = 20
-	}
-	// Inner content width accounts for border (2) + padding (2 each side).
-	contentWidth := boxWidth - 6
-	if contentWidth < 10 {
-		contentWidth = 10
-	}
-
-	var b strings.Builder
-	b.WriteString(m.theme.Style(theme.Title).Render("Session Information"))
-	b.WriteString("\n\n")
-	writeField(&b, "ID:", s.ID)
-	writeField(&b, "Age:", ageOf(s))
-	if s.ProviderID != "" {
-		writeField(&b, "Provider:", s.ProviderID)
-	}
-	if s.CWD != "" {
-		writeField(&b, "Directory:", s.CWD)
-	}
-	status := "inactive"
-	if s.Locked {
-		status = m.theme.Style(theme.Lock).Render("active (locked)")
-	}
-	writeField(&b, "Status:", status)
-	b.WriteString("\nDescription:\n")
-
-	wrappedDesc := textutil.WrapByWidth(s.Description, contentWidth)
-	maxDescLines := 8
-	if m.height > 24 {
-		maxDescLines = m.height - 16
-	}
-	if maxDescLines < 3 {
-		maxDescLines = 3
-	}
-
-	// Clamp infoOffset
-	offset := m.infoOffset
-	if offset > len(wrappedDesc)-maxDescLines {
-		offset = len(wrappedDesc) - maxDescLines
-	}
-	if offset < 0 {
-		offset = 0
-	}
-
-	end := offset + maxDescLines
-	if end > len(wrappedDesc) {
-		end = len(wrappedDesc)
-	}
-
-	for i := offset; i < end; i++ {
-		b.WriteString(wrappedDesc[i] + "\n")
-	}
-
-	footerStyle := m.theme.Style(theme.Footer)
-	footerBg := m.theme.BgColor(theme.Footer)
-	if len(wrappedDesc) > maxDescLines {
-		hint := footerStyle.Render(fmt.Sprintf(" [%d-%d/%d]  ", offset+1, end, len(wrappedDesc))) +
-			m.formatKeyBadge("↑/↓", footerBg) + footerStyle.Render(": scroll  ") +
-			m.formatKeyBadge("ESC", footerBg) + footerStyle.Render(": close ")
-		b.WriteString("\n" + hint)
+		prefix := warnStyle.Render(i18n.T(key, n))
+		rendered, ss := m.renderButtonLine(m.footerButtons(), warnStyle, warnBg, m.hoveredFor("footer"))
+		line = prefix + rendered
+		spans = ss
+		xOffset = lipgloss.Width(prefix)
+		footerStyle = warnStyle
 	} else {
-		b.WriteString("\n" + footerStyle.Render(" press any key to close "))
-	}
-
-	return lipgloss.NewStyle().
-		Border(lipgloss.RoundedBorder()).
-		BorderForeground(lipgloss.Color(borderColor)).
-		Padding(0, 2).
-		Width(contentWidth + 2).
-		Render(b.String())
-}
-
-// errorBox renders the scrollable error details dialog box.
-func (m Model) errorBox() string {
-	w := m.width
-	if w <= 0 {
-		w = 80
-	}
-	h := m.height
-	if h <= 0 {
-		h = 24
-	}
-
-	boxWidth := w - 6
-	if boxWidth > 90 {
-		boxWidth = 90
-	}
-	if boxWidth < 30 {
-		boxWidth = 30
-	}
-	contentWidth := boxWidth - 6
-	if contentWidth < 20 {
-		contentWidth = 20
-	}
-
-	viewHeight := h - 8
-	if viewHeight > 25 {
-		viewHeight = 25
-	}
-	if viewHeight < 5 {
-		viewHeight = 5
-	}
-
-	var b strings.Builder
-	titleText := "⚠ Operation Failure Details"
-	if strings.HasPrefix(m.status, "resume failed:") {
-		titleText = "⚠ Cannot Resume Session: CLI Not Found"
-	} else if strings.HasPrefix(m.status, "summarize failed:") {
-		titleText = "⚠ Summarization Failure Details"
-	}
-	title := m.theme.Style(theme.Warning).Render(titleText)
-	b.WriteString(title)
-	b.WriteString("\n\n")
-
-	rawErr := m.lastErr
-	if rawErr == "" {
-		rawErr = "(no error details available)"
-	}
-
-	var allLines []string
-	for _, rawLine := range strings.Split(rawErr, "\n") {
-		wrapped := textutil.WrapByWidth(rawLine, contentWidth)
-		if len(wrapped) == 0 {
-			allLines = append(allLines, "")
-		} else {
-			allLines = append(allLines, wrapped...)
+		specs := m.footerButtons()
+		rendered, ss := m.renderButtonLine(specs, footerStyle, footerBg, m.hoveredFor("footer"))
+		prefix := footerStyle.Render(" ")
+		line = prefix + rendered
+		spans = ss
+		xOffset = lipgloss.Width(prefix)
+		if m.mode == modeFilter {
+			extra := footerStyle.Render("  ") +
+				m.formatKeyBadge("↑/↓", footerBg) + footerStyle.Render(": "+i18n.T("footer.filter.nav")+"  ("+i18n.T("footer.filter.type")+")")
+			line += extra
 		}
 	}
 
-	total := len(allLines)
-	offset := m.errOffset
-	if offset > total-viewHeight {
-		offset = total - viewHeight
-	}
-	if offset < 0 {
-		offset = 0
-	}
-
-	end := offset + viewHeight
-	if end > total {
-		end = total
-	}
-
-	for i := offset; i < end; i++ {
-		b.WriteString(allLines[i] + "\n")
-	}
-
-	// Pad blank lines if fewer than viewHeight to keep box stable
-	for i := end - offset; i < viewHeight; i++ {
-		b.WriteByte('\n')
-	}
-
-	footerStyle := m.theme.Style(theme.Footer)
-	footerBg := m.theme.BgColor(theme.Footer)
-	var hint string
-	if total > viewHeight {
-		hint = footerStyle.Render(fmt.Sprintf(" [Lines %d-%d of %d]  ", offset+1, end, total)) +
-			m.formatKeyBadge("↑/↓/PgUp/PgDn", footerBg) + footerStyle.Render(": scroll  ") +
-			m.formatKeyBadge("ESC", footerBg) + footerStyle.Render("/") +
-			m.formatKeyBadge("Q", footerBg) + footerStyle.Render("/") +
-			m.formatKeyBadge("E", footerBg) + footerStyle.Render(": close ")
-	} else {
-		hint = footerStyle.Render(" press ") +
-			m.formatKeyBadge("ESC", footerBg) + footerStyle.Render(", ") +
-			m.formatKeyBadge("Q", footerBg) + footerStyle.Render(", or ") +
-			m.formatKeyBadge("E", footerBg) + footerStyle.Render(" to close ")
-	}
-	b.WriteString("\n" + hint)
-
-	return lipgloss.NewStyle().
-		Border(lipgloss.RoundedBorder()).
-		BorderForeground(lipgloss.Color("1")). // Red border for error
-		Padding(0, 2).
-		Width(contentWidth + 2).
-		Render(b.String())
-}
-
-// overlayError composites the error dialog centered over base frame.
-func (m Model) overlayError(base string) string {
-	box := m.errorBox()
-	if box == "" {
-		return base
-	}
-	return compositeBox(base, box, m.width)
-}
-
-// overlayInfo composites the info box centered over the base frame, leaving
-// the surrounding list visible (no full-screen clear).
-func (m Model) overlayInfo(base string) string {
-	box := m.infoBox()
-	if box == "" {
-		return base
-	}
-	return compositeBox(base, box, m.width)
-}
-
-// editDescBox renders the modal dialog box for manual description editing.
-func (m Model) editDescBox() string {
-	w := m.width
-	if w <= 0 {
-		w = 80
-	}
-
-	boxWidth := w - 8
-	if boxWidth > 76 {
-		boxWidth = 76
-	}
-	if boxWidth < 30 {
-		boxWidth = 30
-	}
-	contentWidth := boxWidth - 6
-	if contentWidth < 20 {
-		contentWidth = 20
-	}
-
-	// Update textinput width to fit cleanly inside box
-	m.editInput.Width = contentWidth - textutil.DisplayWidth(m.editInput.Prompt) - 2
-	if m.editInput.Width < 10 {
-		m.editInput.Width = 10
-	}
-
-	var b strings.Builder
-	b.WriteString(m.theme.Style(theme.Title).Render("Edit Session Description"))
-	b.WriteString("\n\n")
-
-	for _, s := range m.sessions {
-		if s.ID == m.editSessionID {
-			badge := ProviderBadge(s.ProviderID)
-			writeField(&b, "Session:", fmt.Sprintf("[%s] %s", badge, s.ID))
-			break
+	var hits []buttonHit
+	if len(spans) > 0 {
+		for _, sp := range spans {
+			r := rect{X: xOffset + sp.x, Y: m.screenHeight() - 1, W: sp.w, H: 1}.intersect(rect{W: m.screenWidth(), H: m.screenHeight()})
+			if !r.empty() {
+				hits = append(hits, buttonHit{rect: r, id: sp.id})
+			}
 		}
 	}
-	b.WriteString("\n")
-	b.WriteString(m.editInput.View())
-	b.WriteString("\n\n")
-	footerStyle := m.theme.Style(theme.Footer)
-	footerBg := m.theme.BgColor(theme.Footer)
-	editHint := footerStyle.Render(" ") +
-		m.formatKeyBadge("Enter", footerBg) + footerStyle.Render(": save   ") +
-		m.formatKeyBadge("ESC", footerBg) + footerStyle.Render(": cancel ")
-	b.WriteString(editHint)
-
-	return lipgloss.NewStyle().
-		Border(lipgloss.RoundedBorder()).
-		BorderForeground(lipgloss.Color(borderColor)).
-		Padding(0, 2).
-		Width(contentWidth + 2).
-		Render(b.String())
+	if cw := lipgloss.Width(line); cw < w {
+		line += footerStyle.Render(strings.Repeat(" ", w-cw))
+	}
+	return line, hits
 }
 
-// overlayEditDesc composites the description edit box centered over the base frame.
-func (m Model) overlayEditDesc(base string) string {
-	box := m.editDescBox()
-	if box == "" {
+// compositeModal overlays box at the geometry rectangle calculated by the
+// modal builder, preserving surrounding content on both sides.
+func compositeModal(base string, mv modalView) string {
+	if mv.box == "" || mv.rect.empty() {
 		return base
 	}
-	return compositeBox(base, box, m.width)
+	return compositeAt(base, mv.box, mv.rect.X, mv.rect.Y, mv.rect.W)
 }
 
-func compositeBox(base, box string, width int) string {
+func compositeAt(base, box string, startCol, startRow, width int) string {
 	baseLines := strings.Split(base, "\n")
 	boxLines := strings.Split(box, "\n")
-
-	w := width
-	if w <= 0 {
-		w = 80
-	}
-	boxW := lipgloss.Width(box)
-	startCol := (w - boxW) / 2
-	if startCol < 0 {
-		startCol = 0
-	}
-	startRow := (len(baseLines) - len(boxLines)) / 2
-	if startRow < 1 {
-		startRow = 1 // keep header visible
-	}
-
 	for i, bl := range boxLines {
 		row := startRow + i
 		if row < 0 || row >= len(baseLines) {
 			continue
 		}
-		baseLines[row] = overlayLine(baseLines[row], bl, startCol, w)
+		baseLines[row] = overlayLine(baseLines[row], bl, startCol, width)
 	}
 	return strings.Join(baseLines, "\n")
 }
@@ -761,10 +442,6 @@ func stripANSIView(s string) string {
 		b = append(b, r)
 	}
 	return string(b)
-}
-
-func writeField(b *strings.Builder, label, value string) {
-	b.WriteString(fmt.Sprintf("%-11s %s\n", label, value))
 }
 
 // center centers s within width w using spaces (display-width aware).

@@ -86,6 +86,21 @@ clisesh version               # Print version
 | `/` | Filter | Search across titles, descriptions, and IDs (`↑`/`↓` to navigate, `tab` for info, `esc` to clear) |
 | `q` / `ctrl+c` | Quit | Exit clisesh |
 
+### Mouse Support
+
+Mouse reporting is enabled by default in the TUI:
+
+- **Click** a session row to focus it; click its leading marker cell to toggle its mark without moving focus. **Middle-click** a session row to open its info dialog.
+- **Ctrl+click** toggles one session and focuses it. **Shift+click** marks the inclusive range from the current anchor to the clicked row; **Ctrl+Shift+click** unmarks that range. Existing marks outside the range are preserved, and ranges apply only to the currently filtered view.
+- **Double-click** a row body to resume it (only when the provider supports resume). Modified clicks never trigger double-click actions.
+- **Mouse wheel** scrolls the list viewport without changing focus, marks, or the selection anchor. Clicking a visible row selects the row under the pointer.
+- Footer hints and dialog buttons are clickable and highlight on hover when the terminal reports mouse motion without a button pressed (mode `1003`). Terminals that only support cell-motion tracking, including PuTTY, still support clicks, wheel scrolling, and scrollbar dragging through mode `1002`; hover highlighting requires a terminal with `1003` support. Dialog wheel scrolling and scrollbar dragging work inside info/error popups; outside clicks close info/error popups, while edit dialogs keep unsaved text until Save or Cancel is clicked.
+- Hold **Shift** while dragging to use the terminal's native text selection where supported. Some terminals intercept Shift-click or Ctrl-click before mouse events reach clisesh; the marker cell and keyboard remain available as modifier-free fallbacks. In PuTTY, Shift+click is consumed by the terminal unless you uncheck **Window → Selection → Shift overrides application's use of mouse**.
+
+### Interface Language
+
+The UI language follows `CLISESH_LANG`, then `LC_ALL` / `LC_MESSAGES` / `LANG`. English and Simplified Chinese are included; set `CLISESH_LANG=zh` for Chinese or `CLISESH_LANG=en` for English.
+
 ## Configuration
 
 `clisesh` works out of the box with zero configuration. To customize its behavior, generate a configuration file:

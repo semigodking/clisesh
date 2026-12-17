@@ -108,14 +108,15 @@ func runTUI(args []string) {
 	if cfg.Summarizer.MaxPrompts > 0 {
 		model.SetMaxPrompts(cfg.Summarizer.MaxPrompts)
 	}
-	p := tea.NewProgram(model, tea.WithAltScreen())
+	p := tea.NewProgram(tui.WrapMouseCompat(model), tea.WithAltScreen(), tea.WithMouseCellMotion())
 	final, err := p.Run()
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "tui error: %v\n", err)
 		os.Exit(1)
 	}
 
-	if fm, ok := final.(tui.Model); ok {
+	if wrapped, ok := final.(tui.MouseCompatModel); ok {
+		fm := wrapped.Model
 		if id := fm.ResumeID(); id != "" {
 			// Cancel any remaining background jobs before process replacement.
 			cancel()

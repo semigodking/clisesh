@@ -10,10 +10,18 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.WindowSizeMsg:
 		m.width = msg.Width
 		m.height = msg.Height
+		m.resetMouseInteraction()
+		// Geometry depends on terminal size: keep the list cursor visible and
+		// clamp any open modal's scroll offset to its new viewport.
+		m.ensureCursorVisible()
+		m.normalizeInfoOffset()
+		m.normalizeErrorOffset()
 		return m, nil
 	case summarizeChunkDoneMsg:
 		cmd := m.applyResummarize(msg)
 		return m, cmd
+	case tea.MouseMsg:
+		return m.handleMouse(msg)
 	case tea.BatchMsg:
 		var cmds []tea.Cmd
 		for _, c := range msg {
@@ -38,6 +46,8 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 }
 
 func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+	// Any keyboard input ends a pending double-click gesture.
+	m.lastClick = clickRecord{}
 	switch m.mode {
 	case modeFilter:
 		return m.handleFilterKey(msg)
@@ -55,90 +65,52 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 }
 
 func (m Model) handleNormalKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+	keyNav := false
 	switch msg.String() {
 	case "q", "ctrl+c":
-		if m.cancel != nil {
-			m.cancel()
-		}
-		m.quitting = true
-		return m, tea.Quit
+		return m.performAction(actQuit)
 	case "up", "k":
 		m.moveCursor(-1)
+		keyNav = true
 	case "down", "j":
 		m.moveCursor(1)
+		keyNav = true
 	case "pgup", "ctrl+u":
 		m.moveCursor(-m.listHeight())
+		keyNav = true
 	case "pgdown", "ctrl+d":
 		m.moveCursor(m.listHeight())
+		keyNav = true
 	case "home", "g":
 		m.cursor = 0
 		m.offset = 0
+		keyNav = true
 	case "end", "G":
 		m.cursor = len(m.filtered()) - 1
 		if m.cursor < 0 {
 			m.cursor = 0
 		}
+		m.ensureCursorVisible()
+		keyNav = true
 	case " ":
-		if s, ok := m.current(); ok {
-			if m.marked[s.ID] {
-				delete(m.marked, s.ID)
-			} else {
-				m.marked[s.ID] = true
-			}
-			m.moveCursor(1)
-		}
+		return m.performAction(actMark)
 	case "enter":
-		if m.caps.CanResume {
-			if s, ok := m.current(); ok {
-				if err := m.provider.ValidateResume(m.ctx, s.ID); err != nil {
-					m.lastErr = err.Error()
-					m.errOffset = 0
-					m.status = "resume failed: CLI not found"
-					m.mode = modeError
-					return m, nil
-				}
-				if m.cancel != nil {
-					m.cancel()
-				}
-				m.resumeID = s.ID
-				m.quitting = true
-				return m, tea.Quit
-			}
-		}
+		return m.performAction(actResume)
 	case "/":
-		m.mode = modeFilter
+		return m.performAction(actFilter)
 	case "i":
-		if _, ok := m.current(); ok {
-			m.infoOffset = 0
-			m.prevMode = modeNormal
-			m.mode = modeInfo
-		}
+		return m.performAction(actInfo)
 	case "e":
-		if m.lastErr != "" {
-			m.errOffset = 0
-			m.mode = modeError
-		}
+		return m.performAction(actError)
 	case "m":
-		if s, ok := m.current(); ok {
-			cmd := m.openEditDesc(s)
-			return m, cmd
-		}
+		return m.performAction(actEdit)
 	case "r":
-		if m.caps.ProvidesPrompts {
-			if ids := m.actionTargets(); len(ids) > 0 {
-				cmd := m.startResummarize(ids)
-				m.marked = map[string]bool{}
-				return m, cmd
-			}
-		}
+		return m.performAction(actResummarize)
 	case "d":
-		if m.caps.CanDelete {
-			if len(m.deleteTargets()) > 0 {
-				m.mode = modeConfirmDelete
-			} else if m.hasActiveTarget() {
-				m.status = "cannot delete active session(s)"
-			}
-		}
+		return m.performAction(actDeletePrompt)
+	}
+	if keyNav {
+		m.selectionAnchor = m.anchorAfterCursorMove()
 	}
 	return m, nil
 }
@@ -146,11 +118,9 @@ func (m Model) handleNormalKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 func (m Model) handleEditDescKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	switch msg.String() {
 	case "esc":
-		m.cancelEditDesc()
-		return m, nil
+		return m.performAction(actCancelEdit)
 	case "enter":
-		m.saveEditedDesc()
-		return m, nil
+		return m.performAction(actSaveEdit)
 	default:
 		var cmd tea.Cmd
 		m.editInput, cmd = m.editInput.Update(msg)
@@ -161,31 +131,19 @@ func (m Model) handleEditDescKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 func (m Model) handleInfoKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	switch msg.String() {
 	case "down", "j":
-		m.infoOffset++
+		m.scrollInfo(1)
 	case "up", "k":
-		if m.infoOffset > 0 {
-			m.infoOffset--
-		}
+		m.scrollInfo(-1)
 	case "pgdown", "ctrl+d":
-		m.infoOffset += 8
+		m.scrollInfo(8)
 	case "pgup", "ctrl+u":
-		m.infoOffset -= 8
-		if m.infoOffset < 0 {
-			m.infoOffset = 0
-		}
+		m.scrollInfo(-8)
 	case "home", "g":
 		m.infoOffset = 0
 	case "end", "G":
-		m.infoOffset = 100 // clamped in render
+		m.infoOffset = m.infoMaxOffset()
 	default:
-		// Any other key (esc, q, enter, i, etc.) closes the info popup.
-		m.infoOffset = 0
-		if m.prevMode == modeFilter {
-			m.mode = modeFilter
-		} else {
-			m.mode = modeNormal
-		}
-		m.prevMode = modeNormal
+		return m.performAction(actCloseModal)
 	}
 	return m, nil
 }
@@ -193,71 +151,64 @@ func (m Model) handleInfoKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 func (m Model) handleErrorKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	switch msg.String() {
 	case "down", "j":
-		m.errOffset++
+		m.scrollError(1)
 	case "up", "k":
-		if m.errOffset > 0 {
-			m.errOffset--
-		}
+		m.scrollError(-1)
 	case "pgdown", "ctrl+d":
-		m.errOffset += 10
+		m.scrollError(10)
 	case "pgup", "ctrl+u":
-		m.errOffset -= 10
-		if m.errOffset < 0 {
-			m.errOffset = 0
-		}
+		m.scrollError(-10)
 	case "home", "g":
 		m.errOffset = 0
 	case "end", "G":
-		m.errOffset = 1000 // clamped in render
+		m.errOffset = m.errorMaxOffset()
 	case "esc", "q", "enter", "e":
-		m.errOffset = 0
-		m.mode = modeNormal
+		return m.performAction(actCloseModal)
 	}
 	return m, nil
 }
 
 func (m Model) handleFilterKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+	keyNav := false
 	switch msg.String() {
 	case "ctrl+c":
-		if m.cancel != nil {
-			m.cancel()
-		}
-		m.quitting = true
-		return m, tea.Quit
+		return m.performAction(actQuit)
 	case "esc":
-		m.filter = ""
-		m.mode = modeNormal
-		m.cursor = 0
-		m.offset = 0
+		return m.performFooterAction(actActionClearFilter)
 	case "enter":
-		m.mode = modeNormal
+		return m.performFooterAction(actActionApplyFilter)
 	case "up":
 		m.moveCursor(-1)
+		keyNav = true
 	case "down":
 		m.moveCursor(1)
+		keyNav = true
 	case "pgup":
 		m.moveCursor(-m.listHeight())
+		keyNav = true
 	case "pgdown":
 		m.moveCursor(m.listHeight())
+		keyNav = true
 	case "tab", "ctrl+i", "alt+i":
-		if _, ok := m.current(); ok {
-			m.infoOffset = 0
-			m.prevMode = modeFilter
-			m.mode = modeInfo
-		}
+		return m.performAction(actInfo)
 	case "backspace":
 		if len(m.filter) > 0 {
 			r := []rune(m.filter)
 			m.filter = string(r[:len(r)-1])
 			m.cursor = 0
 			m.offset = 0
+			m.selectionAnchor = ""
 		}
 	default:
 		if msg.Type == tea.KeyRunes {
 			m.filter += string(msg.Runes)
 			m.cursor = 0
 			m.offset = 0
+			m.selectionAnchor = ""
 		}
+	}
+	if keyNav {
+		m.selectionAnchor = m.anchorAfterCursorMove()
 	}
 	return m, nil
 }
@@ -265,12 +216,9 @@ func (m Model) handleFilterKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 func (m Model) handleConfirmKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	switch msg.String() {
 	case "y", "Y":
-		ids := m.deleteTargets()
-		m.doDelete(ids)
+		return m.performAction(actConfirmDelete)
 	}
-	// Any key (including y after delete) returns to normal mode.
-	m.mode = modeNormal
-	return m, nil
+	return m.performAction(actCancelConfirm)
 }
 
 // moveCursor moves the cursor by delta, clamped to the filtered list, and
@@ -289,6 +237,22 @@ func (m *Model) moveCursor(delta int) {
 	if m.cursor >= n {
 		m.cursor = n - 1
 	}
+	m.ensureCursorVisible()
+}
+
+func (m *Model) ensureCursorVisible() {
+	n := len(m.filtered())
+	if n == 0 {
+		m.cursor = 0
+		m.offset = 0
+		return
+	}
+	if m.cursor < 0 {
+		m.cursor = 0
+	}
+	if m.cursor >= n {
+		m.cursor = n - 1
+	}
 	lh := m.listHeight()
 	if m.cursor < m.offset {
 		m.offset = m.cursor
@@ -296,9 +260,37 @@ func (m *Model) moveCursor(delta int) {
 	if m.cursor >= m.offset+lh {
 		m.offset = m.cursor - lh + 1
 	}
+	m.clampListOffset()
+}
+
+// clampListOffset bounds the viewport offset to the current filtered list and
+// falls back to zero when there are no sessions or no overflow.
+func (m *Model) clampListOffset() {
+	n := len(m.filtered())
+	lh := m.listHeight()
+	maxOff := maxInt(0, n-lh)
+	if m.offset > maxOff {
+		m.offset = maxOff
+	}
 	if m.offset < 0 {
 		m.offset = 0
 	}
+}
+
+// anchorAfterCursorMove returns the current cursor session id, used to keep
+// the range anchor aligned with non-range keyboard navigation.
+func (m Model) anchorAfterCursorMove() string {
+	if s, ok := m.current(); ok {
+		return s.ID
+	}
+	return ""
+}
+
+// scrollList scrolls the visible list viewport without changing the cursor,
+// marks, or selection anchor. This allows Shift-clicking a distant row.
+func (m *Model) scrollList(delta int) {
+	m.offset += delta
+	m.clampListOffset()
 }
 
 // listHeight is the number of session rows visible (excludes header, status,

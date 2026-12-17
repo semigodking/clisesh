@@ -23,9 +23,11 @@ resolved into Lipgloss styles the TUI consumes.
 | `warning`  | Destructive confirmations & error status    |
 | `title`    | Emphasis text (e.g. info popup headings)    |
 | `key`      | Keyboard shortcut badge styling             |
+| `hover`    | Background-only hover highlight for buttons |
 
 Each role has a foreground and background color; background may be empty
-(meaning "terminal default").
+(meaning "terminal default"). Button hover uses only the `hover` background
+color and never alters text attributes or surrounding buttons.
 
 ## Built-in themes
 
@@ -61,6 +63,7 @@ footer_fg = "black"
 footer_bg = "white"
 key_fg = "white"
 key_bg = "black"
+hover_bg = "yellow"
 provider_kiro_fg = "magenta"
 provider_antigravity_fg = "brightblue"
 provider_claude_fg = "brightred"
