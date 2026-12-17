@@ -48,6 +48,18 @@ A color string in a theme or override may be:
 Lipgloss/termenv degrades colors to the terminal's actual capability, so a
 256/truecolor value renders as the nearest ANSI color on limited terminals.
 
+## Terminal color detection
+
+On startup the TUI calls `theme.ConfigureColorProfile()`, which sets the
+Lipgloss color profile from environment variables and whether stdout is a TTY.
+It first preserves termenv's recognized capabilities (`TrueColor`, `ANSI256`,
+`ANSI`). For TTYs whose `TERM` termenv does not recognize (such as `xterm`,
+`screen`, `tmux`, or `rxvt`), it falls back to `ANSI` instead of disabling all
+colors; `*-direct` terminals fall back to `TrueColor`. Output stays uncolored
+(`Ascii`) when stdout is not a TTY or when color is disabled via `NO_COLOR`,
+`CLICOLOR=0`, an empty `TERM`, or `TERM=dumb` (`CLICOLOR_FORCE` re-enables
+color over `CLICOLOR=0`, but not over `NO_COLOR` or `TERM=dumb`).
+
 ## Overrides
  
 `config.theme_overrides` is a `map[string]string` keyed by:
@@ -95,6 +107,7 @@ type Theme struct { /* role -> colors */ }
 
 func Names() []string
 func Load(name string, overrides map[string]string) (Theme, error)
+func ConfigureColorProfile() termenv.Profile
 func (Theme) Style(role Role) lipgloss.Style
 func (Theme) StyleWithBg(role Role, bg string) lipgloss.Style
 func (Theme) ProviderColor(providerID string) lipgloss.Style

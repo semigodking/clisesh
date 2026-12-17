@@ -31,6 +31,7 @@ import (
 var version = "0.0.0-dev"
 
 func main() {
+	theme.ConfigureColorProfile()
 	if len(os.Args) < 2 {
 		runTUI(nil)
 		return
