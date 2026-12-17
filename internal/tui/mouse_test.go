@@ -13,6 +13,8 @@ import (
 
 	"github.com/semigodking/clisesh/internal/domain"
 	"github.com/semigodking/clisesh/internal/i18n"
+	"github.com/semigodking/clisesh/internal/summarize"
+	"github.com/semigodking/clisesh/internal/textutil"
 	"github.com/semigodking/clisesh/internal/theme"
 )
 
@@ -797,10 +799,54 @@ func TestChineseLocalizedUI(t *testing.T) {
 	if !strings.Contains(view, "恢复") || !strings.Contains(view, "退出") {
 		t.Fatalf("Chinese footer missing: %s", view)
 	}
+	m.sessions[0].Description = summarize.NoDescription
+	view = stripANSI(m.View())
+	if !strings.Contains(view, "无描述") || strings.Contains(view, "(no description)") {
+		t.Fatalf("no-description placeholder was not localized: %s", view)
+	}
 	m.mode = modeInfo
 	mv := m.infoModal()
 	box := stripANSI(mv.box)
 	if !strings.Contains(box, "会话信息") || !strings.Contains(box, "关闭") {
 		t.Fatalf("Chinese info modal missing: %s", box)
+	}
+
+	m.mode = modeFilter
+	footer := stripANSI(m.viewFooter(m.screenWidth()))
+	if !strings.Contains(footer, "（输入以筛选）") || strings.Contains(footer, "(（") {
+		t.Fatalf("Chinese filter footer malformed: %q", footer)
+	}
+}
+
+func TestChineseModalFieldsAlignByDisplayWidth(t *testing.T) {
+	old := i18n.Current()
+	i18n.SetLanguage(i18n.Chinese)
+	defer i18n.SetLanguage(old)
+
+	m, _ := newModel(allCaps())
+	m.mode = modeInfo
+	s, _ := m.current()
+	box := stripANSI(m.infoModal().box)
+	valueColumn := func(line, value string) int {
+		idx := strings.Index(line, value)
+		if idx < 0 {
+			return -1
+		}
+		return textutil.DisplayWidth(line[:idx])
+	}
+	idCol, ageCol := -1, -1
+	for _, line := range strings.Split(box, "\n") {
+		if col := valueColumn(line, s.ID); col >= 0 {
+			idCol = col
+		}
+		if col := valueColumn(line, ageOf(s)); col >= 0 {
+			ageCol = col
+		}
+	}
+	if idCol < 0 || ageCol < 0 {
+		t.Fatalf("missing ID or age field in modal:\n%s", box)
+	}
+	if idCol != ageCol {
+		t.Fatalf("Chinese fields misaligned: ID column=%d age column=%d\n%s", idCol, ageCol, box)
 	}
 }

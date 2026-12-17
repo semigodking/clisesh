@@ -99,7 +99,7 @@ Mouse reporting is enabled by default in the TUI:
 
 ### Interface Language
 
-The UI language follows `CLISESH_LANG`, then `LC_ALL` / `LC_MESSAGES` / `LANG`. English and Simplified Chinese are included; set `CLISESH_LANG=zh` for Chinese or `CLISESH_LANG=en` for English.
+The UI language uses `CLISESH_LANG` as an explicit override; otherwise the first non-empty POSIX locale variable among `LC_ALL`, `LC_MESSAGES`, and `LANG` decides (`C` / `POSIX` and unsupported locales fall back to English). English and Simplified Chinese are included; set `CLISESH_LANG=zh` for Chinese or `CLISESH_LANG=en` for English.
 
 ## Configuration
 

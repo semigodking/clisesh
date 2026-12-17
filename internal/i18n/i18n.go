@@ -24,18 +24,27 @@ var current = Detect()
 var sprintf = fmt.Sprintf
 
 // Detect resolves the UI language from the process environment.
+// CLISESH_LANG is an explicit override. Otherwise the first non-empty POSIX
+// locale variable (LC_ALL, LC_MESSAGES, LANG) decides, so LC_ALL=C stops
+// fallback to a lower-priority Chinese LANG value. Unsupported locales fall
+// back to English.
 func Detect() Language {
-	for _, key := range []string{"CLISESH_LANG", "LC_ALL", "LC_MESSAGES", "LANG"} {
-		v := strings.ToLower(strings.TrimSpace(os.Getenv(key)))
+	if v := strings.TrimSpace(os.Getenv("CLISESH_LANG")); v != "" {
+		return languageFromLocale(v)
+	}
+	for _, key := range []string{"LC_ALL", "LC_MESSAGES", "LANG"} {
+		v := strings.TrimSpace(os.Getenv(key))
 		if v == "" {
 			continue
 		}
-		if strings.HasPrefix(v, "zh") {
-			return Chinese
-		}
-		if strings.HasPrefix(v, "en") {
-			return English
-		}
+		return languageFromLocale(v)
+	}
+	return English
+}
+
+func languageFromLocale(v string) Language {
+	if strings.HasPrefix(strings.ToLower(v), "zh") {
+		return Chinese
 	}
 	return English
 }
@@ -109,15 +118,11 @@ var catalogs = map[Language]map[string]string{
 		"action.quit":                 "quit",
 		"action.clear":                "clear",
 		"action.apply":                "apply",
-		"action.nav":                  "nav",
-		"action.close":                "close",
-		"action.save":                 "save",
 		"action.cancel":               "cancel",
 		"action.scroll":               "scroll",
 		"action.confirm":              "confirm",
 		"action.delete_prompt":        " Delete %d session(s)? ",
 		"action.delete_prompt_active": " Delete %d session(s) (active skipped)? ",
-		"action.press_close":          " press any key to close ",
 
 		"dialog.info.title":        "Session Information",
 		"dialog.info.id":           "ID:",
@@ -145,10 +150,7 @@ var catalogs = map[Language]map[string]string{
 		"dialog.edit.cancel":  "cancel",
 
 		"footer.filter.nav":  "nav",
-		"footer.filter.info": "info",
 		"footer.filter.type": "(type to filter)",
-		"footer.edit.save":   "save",
-		"footer.edit.cancel": "cancel",
 	},
 	Chinese: {
 		"app.title": " clisesh — %s ",
@@ -183,15 +185,11 @@ var catalogs = map[Language]map[string]string{
 		"action.quit":                 "退出",
 		"action.clear":                "清除",
 		"action.apply":                "应用",
-		"action.nav":                  "导航",
-		"action.close":                "关闭",
-		"action.save":                 "保存",
 		"action.cancel":               "取消",
 		"action.scroll":               "滚动",
 		"action.confirm":              "确认删除",
 		"action.delete_prompt":        " 删除 %d 个会话？ ",
 		"action.delete_prompt_active": " 删除 %d 个会话（跳过运行中的）？ ",
-		"action.press_close":          " 按任意键关闭 ",
 
 		"dialog.info.title":        "会话信息",
 		"dialog.info.id":           "ID:",
@@ -219,9 +217,6 @@ var catalogs = map[Language]map[string]string{
 		"dialog.edit.cancel":  "取消",
 
 		"footer.filter.nav":  "导航",
-		"footer.filter.info": "信息",
 		"footer.filter.type": "（输入以筛选）",
-		"footer.edit.save":   "保存",
-		"footer.edit.cancel": "取消",
 	},
 }

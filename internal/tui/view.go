@@ -325,7 +325,7 @@ func (m Model) footerLayout(w int) (string, []buttonHit) {
 		xOffset = lipgloss.Width(prefix)
 		if m.mode == modeFilter {
 			extra := footerStyle.Render("  ") +
-				m.formatKeyBadge("↑/↓", footerBg) + footerStyle.Render(": "+i18n.T("footer.filter.nav")+"  ("+i18n.T("footer.filter.type")+")")
+				m.formatKeyBadge("↑/↓", footerBg) + footerStyle.Render(": "+i18n.T("footer.filter.nav")+"  "+i18n.T("footer.filter.type"))
 			line += extra
 		}
 	}

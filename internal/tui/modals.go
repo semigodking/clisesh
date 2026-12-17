@@ -1,12 +1,12 @@
 package tui
 
 import (
-	"fmt"
 	"strings"
 
 	"github.com/charmbracelet/lipgloss"
 
 	"github.com/semigodking/clisesh/internal/i18n"
+	"github.com/semigodking/clisesh/internal/summarize"
 	"github.com/semigodking/clisesh/internal/textutil"
 	"github.com/semigodking/clisesh/internal/theme"
 )
@@ -148,7 +148,7 @@ func (m Model) infoModal() modalView {
 		"",
 	}
 	addField := func(label, value string) {
-		lines = append(lines, fmt.Sprintf("%-11s %s", label, textutil.Truncate(value, maxInt(1, contentWidth-12))))
+		lines = append(lines, formatModalField(label, textutil.Truncate(value, maxInt(1, contentWidth-12))))
 	}
 	addField(i18n.T("dialog.info.id"), s.ID)
 	addField(i18n.T("dialog.info.age"), ageOf(s))
@@ -342,7 +342,7 @@ func (m Model) editModal() modalView {
 	for _, s := range m.sessions {
 		if s.ID == m.editSessionID {
 			badge := ProviderBadge(s.ProviderID)
-			lines = append(lines, fmt.Sprintf("%-11s %s", i18n.T("dialog.edit.session"), "["+badge+"] "+s.ID))
+			lines = append(lines, formatModalField(i18n.T("dialog.edit.session"), "["+badge+"] "+s.ID))
 			break
 		}
 	}
@@ -366,13 +366,21 @@ func (m Model) editModal() modalView {
 	return mv
 }
 
+const modalFieldLabelWidth = 11
+
+// formatModalField aligns label/value pairs by terminal display columns so
+// CJK labels line up with ASCII labels.
+func formatModalField(label, value string) string {
+	return textutil.PadToWidth(label, modalFieldLabelWidth) + " " + value
+}
+
 func (m Model) displayDescription(desc string) string {
 	switch desc {
 	case summarizingPlaceholder:
 		return i18n.T("placeholder.summarizing")
 	case queuedPlaceholder:
 		return i18n.T("placeholder.queued")
-	case "No description":
+	case summarize.NoDescription:
 		return i18n.T("placeholder.no_description")
 	}
 	return desc

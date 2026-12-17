@@ -15,16 +15,31 @@ func TestChineseAndEnglishCatalogsHaveSameKeys(t *testing.T) {
 	}
 }
 
-func TestDetectChineseLocale(t *testing.T) {
-	t.Setenv("CLISESH_LANG", "")
-	t.Setenv("LC_ALL", "")
-	t.Setenv("LC_MESSAGES", "")
-	t.Setenv("LANG", "zh_CN.UTF-8")
-	if got := Detect(); got != Chinese {
-		t.Fatalf("Detect() = %q, want %q", got, Chinese)
+func TestDetectLanguage(t *testing.T) {
+	cases := []struct {
+		name string
+		env  map[string]string
+		want Language
+	}{
+		{"defaults to english", map[string]string{}, English},
+		{"lang zh", map[string]string{"LANG": "zh_CN.UTF-8"}, Chinese},
+		{"lc_messages overrides lang", map[string]string{"LANG": "en_US.UTF-8", "LC_MESSAGES": "zh_CN.UTF-8"}, Chinese},
+		{"lc_all C stops fallback to zh lang", map[string]string{"LC_ALL": "C", "LANG": "zh_CN.UTF-8"}, English},
+		{"lc_messages POSIX stops fallback", map[string]string{"LC_MESSAGES": "POSIX", "LANG": "zh_CN.UTF-8"}, English},
+		{"unsupported lc_all stops fallback", map[string]string{"LC_ALL": "fr_FR.UTF-8", "LANG": "zh_CN.UTF-8"}, English},
+		{"clisesh lang zh", map[string]string{"CLISESH_LANG": "zh_CN.UTF-8"}, Chinese},
+		{"clisesh lang overrides zh locale", map[string]string{"CLISESH_LANG": "en_US.UTF-8", "LANG": "zh_CN.UTF-8"}, English},
+		{"unrecognized clisesh lang falls back english without locale fallback", map[string]string{"CLISESH_LANG": "fr_FR.UTF-8", "LANG": "zh_CN.UTF-8"}, English},
+		{"blank clisesh lang ignored", map[string]string{"CLISESH_LANG": "  ", "LANG": "zh_CN.UTF-8"}, Chinese},
 	}
-	t.Setenv("CLISESH_LANG", "en_US.UTF-8")
-	if got := Detect(); got != English {
-		t.Fatalf("CLISESH_LANG override = %q, want English", got)
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			for _, key := range []string{"CLISESH_LANG", "LC_ALL", "LC_MESSAGES", "LANG"} {
+				t.Setenv(key, tc.env[key])
+			}
+			if got := Detect(); got != tc.want {
+				t.Fatalf("Detect() = %q, want %q", got, tc.want)
+			}
+		})
 	}
 }

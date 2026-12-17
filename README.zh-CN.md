@@ -99,7 +99,7 @@ TUI 默认启用鼠标操作：
 
 ### 界面语言
 
-界面语言依次读取 `CLISESH_LANG`、`LC_ALL`、`LC_MESSAGES`、`LANG`。内置英文和简体中文；设置 `CLISESH_LANG=zh` 使用中文，设置 `CLISESH_LANG=en` 使用英文。
+界面语言优先使用 `CLISESH_LANG` 作为显式覆盖；否则由 `LC_ALL`、`LC_MESSAGES`、`LANG` 中第一个非空变量决定（`C` / `POSIX` 及不支持的区域设置回退为英文）。内置英文和简体中文；设置 `CLISESH_LANG=zh` 使用中文，设置 `CLISESH_LANG=en` 使用英文。
 
 ## 配置说明
 
